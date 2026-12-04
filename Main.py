@@ -6,13 +6,15 @@ import Instruments_LIB as inst
 import LOAD_LIB as load
 import DMM_LIB as dmm
 import PSU_LIB as psu
+import SMU_LIB as smu
 
 # %%
 inst.init()
+inst.scan()          # print every supported instrument on the bus
 
-PSU = inst.find_power_supply()
-DMM = inst.find_DMM6500()
-LOAD = inst.find_dc_LOAD()
+PSU = inst.find_power_supply()   # any supported PSU  (Keithley, Keysight, Rigol, R&S, Siglent, ...)
+DMM = inst.find_DMM()            # any supported DMM  (DMM6500, 34461A, 8846A, XDM1041, ...)
+LOAD = inst.find_dc_LOAD()       # any supported DC load  (Keithley 2380, Rigol DL3000, ...)
 
 
 # %%

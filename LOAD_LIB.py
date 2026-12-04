@@ -5,11 +5,30 @@ import os
 import threading
 from datetime import datetime
 
+import Instruments_LIB as _inst
+
+
+# Command dialects (picked automatically from the instrument's *IDN?)
+#   SCPI_LOAD       Keithley 2380, OWON OEL, ITECH IT8000, B&K 8600, UNI-T UTL8000 ...
+#                   (FUNC, CURR, INPUT ON)
+#   SCPI_LOAD_SOUR  Rigol DL3000, Siglent SDL1000X, Keysight EL34000 / EL30000
+#                   (SOUR:FUNC, SOUR:CURR:LEV:IMM, SOUR:INP:STAT ON)
+def _sour(LOAD):
+    return (_inst.get_info(LOAD) or {}).get("dialect") == "SCPI_LOAD_SOUR"
+
+
+def _set_value(LOAD, quantity, value):
+    # quantity: "CURR", "VOLT", "POW" or "RES"
+    if _sour(LOAD):
+        LOAD.write(f":SOUR:{quantity}:LEV:IMM {value}")
+    else:
+        LOAD.write(f":{quantity} {value}")
+
 
 # Keep track of currently running load sequences per load
 _dc_load_threads = {}  # key: (LOAD id), value: (thread, stop_event)
 
-#--- Configure DC LOAD ---
+#--- Configure DC LOAD (Keithley 2380 series) ---
 def setup_LOAD(LOAD, mode):  # "CURR" for constant current, "VOLT" for constant voltage , "POW" for constant power , "RES" for constant resistance
 
     if(LOAD is None):
@@ -24,7 +43,7 @@ def setup_LOAD(LOAD, mode):  # "CURR" for constant current, "VOLT" for constant 
     LOAD.timeout = 1000 
 
     # --- Configure DC LOAD ---
-    LOAD.write(f"FUNC {mode}")  
+    LOAD.write(f":SOUR:FUNC {mode}" if _sour(LOAD) else f"FUNC {mode}")  
 
 
 
@@ -37,10 +56,10 @@ def set_LOAD(LOAD, voltage, current, power, res):
         return
 
     # Set current or voltage based on mode
-    LOAD.write(f"CURR {current}")  # Set current in Amps
-    LOAD.write(f"VOLT {voltage}")  # Set voltage in Volts
-    LOAD.write(f"POW {power}")   # Set power in Watts
-    LOAD.write(f"RES {res}")  # Set resistance in Ohms
+    _set_value(LOAD, "CURR", current)  # Set current in Amps
+    _set_value(LOAD, "VOLT", voltage)  # Set voltage in Volts
+    _set_value(LOAD, "POW", power)     # Set power in Watts
+    _set_value(LOAD, "RES", res)       # Set resistance in Ohms
 
 
 def set_LOAD_sequence(LOAD, sequence, mode="CURR", time_column=0, value_column=1):
@@ -62,7 +81,7 @@ def set_LOAD_sequence(LOAD, sequence, mode="CURR", time_column=0, value_column=1
             return
 
         # Set mode
-        LOAD.write(f":FUNC {mode}")
+        LOAD.write(f":SOUR:FUNC {mode}" if _sour(LOAD) else f":FUNC {mode}")
 
         start_time = time.time()
         for row in sequence:
@@ -79,14 +98,7 @@ def set_LOAD_sequence(LOAD, sequence, mode="CURR", time_column=0, value_column=1
                 time.sleep(target_time - now)
 
             # Apply the value
-            if mode == "CURR":
-                LOAD.write(f":CURR {value}")
-            elif mode == "VOLT":
-                LOAD.write(f":VOLT {value}")
-            elif mode == "POW":
-                LOAD.write(f":POW {value}")
-            elif mode == "RES":
-                LOAD.write(f":RES {value}")
+            _set_value(LOAD, mode, value)
 
 
     t = threading.Thread(target=worker, daemon=True)
@@ -105,7 +117,8 @@ def output_LOAD(LOAD, output):
         print("DC LOAD not found.")
         return
 
-    LOAD.write(f"INPUT {'ON' if output else 'OFF'}")
+    state = 'ON' if output else 'OFF'
+    LOAD.write(f":SOUR:INP:STAT {state}" if _sour(LOAD) else f"INPUT {state}")
 
 
 
@@ -117,7 +130,7 @@ def mes_LOAD(LOAD, buffer_size, file_name=None):
         return []
 
     # Check mode of LOAD
-    mode = LOAD.query(":FUNCtion?")
+    mode = LOAD.query(":SOUR:FUNC?" if _sour(LOAD) else ":FUNCtion?")
 
     # --- Acquire samples ---
     values = []
@@ -130,8 +143,10 @@ def mes_LOAD(LOAD, buffer_size, file_name=None):
 
     # --- Save Values to CSV if file_name is provided ---
     if file_name:
+        output_folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Output Data")
+        os.makedirs(output_folder, exist_ok=True)  # Create folder if it doesn't exist
         csv_file = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
+            output_folder,
             f"{file_name}_{datetime.now().strftime('%Y.%m.%d_%H.%M.%S')}.csv"
         )
         with open(csv_file, 'w', newline='') as f:
@@ -152,7 +167,7 @@ def mes_LOAD_time(LOAD, duration_s, file_name=None, sample_interval=None):
         return []
 
     # Check mode of LOAD
-    mode = LOAD.query(":FUNCtion?")
+    mode = LOAD.query(":SOUR:FUNC?" if _sour(LOAD) else ":FUNCtion?")
 
     # Use minimal delay if sample_interval not specified
     if sample_interval is None:
